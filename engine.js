@@ -27,6 +27,8 @@ const NAMES = Object.keys(INSTRUMENTS).filter(k => k !== 'CUSTOM').sort((a, b) =
 export function guessInstrument(file) {
   const s = file.toUpperCase().replace(/[^A-Z0-9]+/g, ' ');
   const joined = s.replace(/ /g, '');
+  if (/US100|NAS100|USTEC|NDX100|USATECH/.test(joined)) return 'MNQ'; // broker names for the Nasdaq 100
+  if (/(^| )GOLD( |$|M\d|H\d)/.test(s)) return 'XAUUSD';
   for (const k of NAMES) if (k.length === 6 && joined.includes(k)) return k;
   // Short futures codes need a word boundary; allow 1! and month codes such as NQH25.
   for (const k of NAMES) if (k.length < 6 && new RegExp(`(^| )${k}(1|[FGHJKMNQUVXZ]\\d{1,2})?( |$)`).test(s)) return k;

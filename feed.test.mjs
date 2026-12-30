@@ -42,3 +42,12 @@ test('weekend hours follow New York time in winter, summer and mismatched clock-
   assert.equal(at('2026-01-11T20:00', 'UTC', 240), false); assert.equal(at('2026-01-11T16:00', 'UTC', 240), true);
   assert.equal(at('2026-01-11T00:00', 'UTC', 1440), true); assert.equal(at('2026-01-09T00:00', 'UTC', 1440), false);
 });
+test('gold also skips its daily pause and opens an hour later', () => {
+  const g = (s, tf = 60) => closed(Date.parse(s + 'Z'), tf, 'America/New_York', true);
+  assert.deepEqual(['2026-01-07T16:00', '2026-01-07T17:00', '2026-01-07T18:00', '2026-01-09T16:55', '2026-01-09T17:00', '2026-01-11T17:00', '2026-01-11T18:00'].map(s => g(s)), [false, true, false, false, true, true, false]);
+  assert.equal(closed(Date.parse('2026-01-07T22:00Z'), 60, 'UTC', true), true); assert.equal(g('2026-01-07T16:00', 240), false);
+});
+test('scaled prices land on the tick and stay in order', async () => {
+  const r = await ask(service(200), { scale: 41, tick: 0.25 }); assert.ok(r.rows.length > 100);
+  for (const [, o, h, l, c] of r.rows) { assert.equal(o, 45); assert.ok(h >= Math.max(o, c) && l <= Math.min(o, c)); assert.equal(h * 4 % 1, 0); }
+});

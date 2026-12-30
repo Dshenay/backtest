@@ -267,33 +267,35 @@ async function keep(name, inst, data) { // returns false if this browser would n
   files.push(rec); await choose(rec.id, true); return kept;
 }
 const NOT_KEPT = 'This browser would not store the file, so it will be gone when you close the page.';
-const PAIRS = Object.keys(E.INSTRUMENTS).filter(k => E.INSTRUMENTS[k].kind === 'forex' && k !== 'XAUUSD');
+// What can be downloaded: the service's symbol, and the market it is tested as.
+const FEEDS = { NASDAQ: { name: 'Nasdaq for MNQ (from QQQ)', symbol: 'QQQ', inst: 'MNQ', scale: 41, tick: 0.25, share: 0.2 }, XAUUSD: { name: 'Gold XAU/USD', symbol: 'XAU/USD', inst: 'XAUUSD' } };
+for (const k in E.INSTRUMENTS) if (E.INSTRUMENTS[k].kind === 'forex' && !FEEDS[k]) FEEDS[k] = { name: E.INSTRUMENTS[k].name, symbol: E.INSTRUMENTS[k].name, inst: k };
 const ymd = t => new Date(t).toISOString().slice(0, 10);
-let want = { inst: 'EURUSD', tf: 60, zone: 'UTC', from: ymd(Date.now() - 365 * 864e5), to: ymd(Date.now()), ...store.get('feed', {}) }, busy = null, feedText = '';
+let want = { inst: 'NASDAQ', tf: 5, zone: 'America/New_York', from: ymd(Date.now() - 365 * 864e5), to: ymd(Date.now()), ...store.get('feed', {}) }, busy = null, feedText = '';
 const feedSay = s => { feedText = s; const e = $('#feedmsg'); if (e) e.textContent = s; };
 async function getPrices() {
   if (busy) return; const key = store.get('feedKey', '').trim(), from = Date.parse(want.from + 'T00:00:00Z'), to = Date.parse(want.to + 'T23:59:59Z'), tf = +want.tf;
   if (!key) return feedSay('Paste your Twelve Data key first.'); if (!(from < to)) return feedSay('Choose a start date before the end date.');
-  const job = { ...want }, name = E.INSTRUMENTS[job.inst].name; busy = new AbortController(); feedSay('Starting…'); drawData();
+  const job = { ...want }, feed = FEEDS[job.inst], name = feed.name; busy = new AbortController(); feedSay('Starting…'); drawData();
   try {
-    const { rows, problem } = await download({ symbol: name, tf, from, to, zone: job.zone, key, signal: busy.signal, progress: p => feedSay(`${p.candles.toLocaleString()} candles so far${p.candles ? `, back to ${fmtDay(p.end)}` : ''}.${p.waiting ? ' Waiting a minute for the free limit to reset.' : ''}`) });
+    const { rows, problem } = await download({ symbol: feed.symbol, scale: feed.scale, tick: feed.tick, tf, from, to, zone: job.zone, key, signal: busy.signal, progress: p => feedSay(`${p.candles.toLocaleString()} candles so far${p.candles ? `, back to ${fmtDay(p.end)}` : ''}.${p.waiting ? ' Waiting a minute for the free limit to reset.' : ''}`) });
     if (to > Date.now() - 864e5) rows.pop(); // the newest candle may still be forming
     if (rows.length < 2) feedSay(problem || 'No candles came back for those dates.');
-    else { const data = E.fromRows(rows, tf), kept = await keep(`${name} ${tfName(tf)} (Twelve Data)`, job.inst, data); feedSay([`Added ${data.n.toLocaleString()} candles, ${fmtDay(data.t[0])} to ${fmtDay(data.t[data.n - 1])}.`, problem && `The download ended early: ${problem}`, kept ? '' : NOT_KEPT].filter(Boolean).join(' ')); }
+    else { const data = E.fromRows(rows, tf), kept = await keep(`${name}, ${tfName(tf)}`, feed.inst, data); feedSay([`Added ${data.n.toLocaleString()} candles, ${fmtDay(data.t[0])} to ${fmtDay(data.t[data.n - 1])}.`, problem && `The download ended early: ${problem}`, kept ? '' : NOT_KEPT].filter(Boolean).join(' ')); }
   } catch (e) { feedSay('The download failed: ' + e.message); }
   busy = null; if (tab === 'data') drawData();
 }
 function feedForm() {
-  const est = h('p', { class: 's soft' }), set = k => v => { want[k] = v; store.set('feed', { inst: want.inst, tf: want.tf, zone: want.zone }); estimate(); }, date = (l, k) => h('label', { class: 'fld' }, h('span', {}, l), h('input', { type: 'date', value: want[k], max: ymd(Date.now()), onchange: e => set(k)(e.target.value) }));
-  const estimate = () => { const r = requestsFor(Date.parse(want.from), Date.parse(want.to) + 864e5, +want.tf); est.textContent = !(r > 0) ? '' : r > 800 ? 'That is more than the free daily limit. Choose fewer dates or larger candles.' : `About ${r} request${r > 1 ? 's' : ''}${r > 8 ? `, which takes around ${Math.ceil(r / 8) - 1} minute${r > 16 ? 's' : ''} on the free plan. Keep this page open` : ''}.`; }; estimate();
-  return h('div', { class: 'panel' }, h('h2', {}, 'Download forex prices'),
+  const est = h('p', { class: 's soft' }), about = h('p', { class: 's soft' }), set = k => v => { want[k] = v; store.set('feed', { inst: want.inst, tf: want.tf, zone: want.zone }); estimate(); }, date = (l, k) => h('label', { class: 'fld' }, h('span', {}, l), h('input', { type: 'date', value: want[k], max: ymd(Date.now()), onchange: e => set(k)(e.target.value) }));
+  const estimate = () => { const r = requestsFor(0, (Date.parse(want.to) + 864e5 - Date.parse(want.from)) * (FEEDS[want.inst].share || 1), +want.tf); about.textContent = want.inst === 'NASDAQ' ? 'QQQ is a fund that tracks the same index as MNQ. Its price is multiplied by 41 to be close to Nasdaq points, so moves are realistic but levels won’t match your MNQ chart. It covers 9:30 to 16:00 New York time only. Tested as MNQ at $2 a point.' : want.inst === 'XAUUSD' ? 'Spot gold, tested at $100 per $1 move for one lot.' : ''; est.textContent = !(r > 0) ? '' : r > 800 ? 'That is more than the free daily limit. Choose fewer dates or larger candles.' : `About ${r} request${r > 1 ? 's' : ''}${r > 8 ? `, which takes around ${Math.ceil(r / 8) - 1} minute${r > 16 ? 's' : ''} on the free plan. Keep this page open` : ''}.`; }; estimate();
+  return h('div', { class: 'panel' }, h('h2', {}, 'Download prices for me'),
     h('p', { class: 's soft' }, 'Prices come from Twelve Data. Create a free account at ', h('a', { href: 'https://twelvedata.com/', target: '_blank', rel: 'noopener noreferrer' }, 'twelvedata.com'), ' and paste your key here. The free plan is for personal use. Weekend prices are left out, because the market is closed.'),
     h('label', { class: 'fld' }, h('span', {}, 'Your Twelve Data key'), h('input', { type: 'password', autocomplete: 'off', value: store.get('feedKey', ''), oninput: e => e.target.value.trim() ? store.set('feedKey', e.target.value.trim()) : store.del('feedKey') })),
-    h('div', { class: 'two' }, sel('Pair', PAIRS.map(k => [k, E.INSTRUMENTS[k].name]), want.inst, set('inst')), sel('Candle size', Object.keys(INTERVALS).map(k => [k, tfName(k)]), want.tf, set('tf'))),
+    h('div', { class: 'two' }, sel('Market', Object.entries(FEEDS).map(([k, v]) => [k, v.name]), want.inst, set('inst')), sel('Candle size', Object.keys(INTERVALS).map(k => [k, tfName(k)]), want.tf, set('tf'))), about,
     h('div', { class: 'two' }, date('From', 'from'), date('To', 'to')),
     sel('Clock', [['UTC', 'UTC'], ['America/New_York', 'New York time'], ['Europe/London', 'London time']], want.zone, set('zone')), est,
     h('div', { class: 'row' }, busy ? h('button', { class: 'btn q', onclick: () => busy?.abort() }, 'Stop and keep what I have') : h('button', { class: 'btn', onclick: getPrices }, 'Download prices')), h('p', { id: 'feedmsg', role: 'status', class: 's' }, feedText),
-    h('p', { class: 's soft' }, 'The key is saved in this browser and sent only to Twelve Data. Futures are not available here, so add those as files.'));
+    h('p', { class: 's soft' }, 'The key is saved in this browser and sent only to Twelve Data. Real futures prices are not available here, so add those as files.'));
 }
 async function addFiles(list) {
   for (const f of list) {

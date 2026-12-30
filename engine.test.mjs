@@ -31,7 +31,7 @@ test('daylight saving repeat hour keeps both candles', () => {
   assert.deepEqual([...r.data.c], [1, 2, 3]);
 });
 test('guesses the market from a file name', () => {
-  for (const [f, k] of [['OANDA_EURUSD, 60.csv', 'EURUSD'], ['CME_MINI_NQ1!, 5.csv', 'NQ'], ['MNQH25.csv', 'MNQ'], ['EUR-USD.csv', 'EURUSD'], ['notes.csv', null], ['COMEX_GC1!.csv', 'GC']]) assert.equal(E.guessInstrument(f), k, f);
+  for (const [f, k] of [['OANDA_EURUSD, 60.csv', 'EURUSD'], ['CME_MINI_NQ1!, 5.csv', 'NQ'], ['MNQH25.csv', 'MNQ'], ['EUR-USD.csv', 'EURUSD'], ['notes.csv', null], ['COMEX_GC1!.csv', 'GC'], ['US100_M5_202401020100_202412312355.csv', 'MNQ'], ['NAS100.cash_M5.csv', 'MNQ'], ['GOLD_M15.csv', 'XAUUSD'], ['XAUUSDm_H1.csv', 'XAUUSD']]) assert.equal(E.guessInstrument(f), k, f);
 });
 test('indicators match hand calculations', () => {
   assert.deepEqual([...E.sma([1, 2, 3, 4], 2)].slice(1), [1.5, 2.5, 3.5]);

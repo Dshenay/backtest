@@ -11,19 +11,22 @@ const clocks = {}, offset = (zone, utc) => { // minutes ahead of UTC
   const p = Object.fromEntries(f.formatToParts(utc).map(x => [x.type, +x.value]));
   return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(utc / 6e4) * 6e4) / 6e4;
 };
-export function closed(t, tf, zone) {
-  const day = new Date(t).getUTCDay(); if (tf >= 1440) return day === 6 || day === 0; if (day > 1 && day < 5) return false;
+// Gold reopens an hour later, at 18:00, and also pauses from 17:00 to 18:00 on weekdays.
+export function closed(t, tf, zone, gold = false) {
+  const day = new Date(t).getUTCDay(); if (tf >= 1440) return day === 6 || day === 0; if (!gold && day > 1 && day < 5) return false;
   const utc = t - offset(zone, t - offset(zone, t) * 6e4) * 6e4, ny = new Date(utc + offset('America/New_York', utc) * 6e4), d = ny.getUTCDay(), m = ny.getUTCHours() * 60 + ny.getUTCMinutes();
-  return d === 6 ? true : d === 5 ? m >= 1020 : d === 0 && m + tf <= 1020; // a candle that spans the Sunday open is kept
+  const opens = gold ? 1080 : 1020; if (gold && d > 0 && d < 5 && m >= 1020 && m + tf <= 1080) return true;
+  return d === 6 ? true : d === 5 ? m >= 1020 : d === 0 && m + tf <= opens; // a candle that spans the Sunday open is kept
 }
 const pause = (ms, signal) => new Promise((ok, no) => {
   const stop = () => { clearTimeout(t); no(new DOMException('Stopped', 'AbortError')); }, t = setTimeout(() => { signal?.removeEventListener('abort', stop); ok(); }, ms);
   if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
 });
 
+// scale and tick turn one market's prices into another's size, such as QQQ into Nasdaq points.
 // from, to: clock times in ms (as if UTC), read in the chosen zone. Returns {rows, problem}.
 // If something fails part way, the candles already downloaded are returned along with the problem.
-export async function download({ symbol, tf, from, to, zone = 'UTC', key, signal, progress = () => {}, get = (...a) => fetch(...a), wait = pause, now = Date.now }) {
+export async function download({ symbol, tf, from, to, zone = 'UTC', scale = 1, tick = 0, key, signal, progress = () => {}, get = (...a) => fetch(...a), wait = pause, now = Date.now }) {
   const seen = new Map(), sent = []; let end = to, retries = 0;
   const done = problem => ({ rows: [...seen.values()].sort((a, b) => a[0] - b[0]), problem });
   try {
@@ -45,10 +48,10 @@ export async function download({ symbol, tf, from, to, zone = 'UTC', key, signal
       }
       retries = 0; let oldest = Infinity;
       for (const v of j.values) {
-        const m = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d)(?::(\d\d))?)?$/.exec(v.datetime), r = [v.open, v.high, v.low, v.close].map(Number); if (!m) continue;
+        const m = /^(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d)(?::(\d\d))?)?$/.exec(v.datetime), r = [v.open, v.high, v.low, v.close].map(p => scale === 1 ? +p : +(Math.round(p * scale / tick) * tick).toFixed(6)); if (!m) continue;
         const t = Date.UTC(m[1], m[2] - 1, m[3], m[4] || 0, m[5] || 0, m[6] || 0); oldest = Math.min(oldest, t);
-        if (t < from || t > to || !r.every(x => x > 0) || r[1] < Math.max(...r) || r[2] > Math.min(...r) || closed(t, tf, zone)) continue;
-        seen.set(t, [t, ...r, 0]);
+        if (t < from || t > to || !r.every(x => x > 0) || r[1] < Math.max(...r) || r[2] > Math.min(...r) || closed(t, tf, zone, symbol === 'XAU/USD')) continue;
+        seen.set(t, [t, ...r, +v.volume || 0]);
       }
       if (j.values.length < PAGE || !(oldest <= end)) break;
       end = oldest - 1000;
