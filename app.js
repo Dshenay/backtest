@@ -1,4 +1,5 @@
 import * as E from './engine.js';
+import { download, requestsFor, INTERVALS } from './feed.js';
 import { Candles, Line, fmtTime, fmtDay } from './charts.js';
 
 /* ---------- helpers ---------- */
@@ -260,14 +261,46 @@ addEventListener('keydown', e => {
 });
 
 /* ---------- prices tab ---------- */
+async function keep(name, inst, data) { // returns false if this browser would not store it
+  const rec = { id: 'f' + Date.now() + Math.random().toString(36).slice(2, 6), name, inst, data };
+  let kept = true; try { await tx('readwrite', s => s.put(rec)); } catch { kept = false; }
+  files.push(rec); await choose(rec.id, true); return kept;
+}
+const NOT_KEPT = 'This browser would not store the file, so it will be gone when you close the page.';
+const PAIRS = Object.keys(E.INSTRUMENTS).filter(k => E.INSTRUMENTS[k].kind === 'forex' && k !== 'XAUUSD');
+const ymd = t => new Date(t).toISOString().slice(0, 10);
+let want = { inst: 'EURUSD', tf: 60, zone: 'UTC', from: ymd(Date.now() - 365 * 864e5), to: ymd(Date.now()), ...store.get('feed', {}) }, busy = null, feedText = '';
+const feedSay = s => { feedText = s; const e = $('#feedmsg'); if (e) e.textContent = s; };
+async function getPrices() {
+  if (busy) return; const key = store.get('feedKey', '').trim(), from = Date.parse(want.from + 'T00:00:00Z'), to = Date.parse(want.to + 'T23:59:59Z'), tf = +want.tf;
+  if (!key) return feedSay('Paste your Twelve Data key first.'); if (!(from < to)) return feedSay('Choose a start date before the end date.');
+  const job = { ...want }, name = E.INSTRUMENTS[job.inst].name; busy = new AbortController(); feedSay('Starting…'); drawData();
+  try {
+    const { rows, problem } = await download({ symbol: name, tf, from, to, zone: job.zone, key, signal: busy.signal, progress: p => feedSay(`${p.candles.toLocaleString()} candles so far${p.candles ? `, back to ${fmtDay(p.end)}` : ''}.${p.waiting ? ' Waiting a minute for the free limit to reset.' : ''}`) });
+    if (to > Date.now() - 864e5) rows.pop(); // the newest candle may still be forming
+    if (rows.length < 2) feedSay(problem || 'No candles came back for those dates.');
+    else { const data = E.fromRows(rows, tf), kept = await keep(`${name} ${tfName(tf)} (Twelve Data)`, job.inst, data); feedSay([`Added ${data.n.toLocaleString()} candles, ${fmtDay(data.t[0])} to ${fmtDay(data.t[data.n - 1])}.`, problem && `The download ended early: ${problem}`, kept ? '' : NOT_KEPT].filter(Boolean).join(' ')); }
+  } catch (e) { feedSay('The download failed: ' + e.message); }
+  busy = null; if (tab === 'data') drawData();
+}
+function feedForm() {
+  const est = h('p', { class: 's soft' }), set = k => v => { want[k] = v; store.set('feed', { inst: want.inst, tf: want.tf, zone: want.zone }); estimate(); }, date = (l, k) => h('label', { class: 'fld' }, h('span', {}, l), h('input', { type: 'date', value: want[k], max: ymd(Date.now()), onchange: e => set(k)(e.target.value) }));
+  const estimate = () => { const r = requestsFor(Date.parse(want.from), Date.parse(want.to) + 864e5, +want.tf); est.textContent = !(r > 0) ? '' : r > 800 ? 'That is more than the free daily limit. Choose fewer dates or larger candles.' : `About ${r} request${r > 1 ? 's' : ''}${r > 8 ? `, which takes around ${Math.ceil(r / 8) - 1} minute${r > 16 ? 's' : ''} on the free plan. Keep this page open` : ''}.`; }; estimate();
+  return h('div', { class: 'panel' }, h('h2', {}, 'Download forex prices'),
+    h('p', { class: 's soft' }, 'Prices come from Twelve Data. Create a free account at ', h('a', { href: 'https://twelvedata.com/', target: '_blank', rel: 'noopener noreferrer' }, 'twelvedata.com'), ' and paste your key here. The free plan is for personal use.'),
+    h('label', { class: 'fld' }, h('span', {}, 'Your Twelve Data key'), h('input', { type: 'password', autocomplete: 'off', value: store.get('feedKey', ''), oninput: e => e.target.value.trim() ? store.set('feedKey', e.target.value.trim()) : store.del('feedKey') })),
+    h('div', { class: 'two' }, sel('Pair', PAIRS.map(k => [k, E.INSTRUMENTS[k].name]), want.inst, set('inst')), sel('Candle size', Object.keys(INTERVALS).map(k => [k, tfName(k)]), want.tf, set('tf'))),
+    h('div', { class: 'two' }, date('From', 'from'), date('To', 'to')),
+    sel('Clock', [['UTC', 'UTC'], ['America/New_York', 'New York time'], ['Europe/London', 'London time']], want.zone, set('zone')), est,
+    h('div', { class: 'row' }, busy ? h('button', { class: 'btn q', onclick: () => busy?.abort() }, 'Stop and keep what I have') : h('button', { class: 'btn', onclick: getPrices }, 'Download prices')), h('p', { id: 'feedmsg', role: 'status', class: 's' }, feedText),
+    h('p', { class: 's soft' }, 'The key is saved in this browser and sent only to Twelve Data. Futures are not available here, so add those as files.'));
+}
 async function addFiles(list) {
   for (const f of list) {
     try {
       const { data, skipped, duplicates, unsureDates } = E.parseCSV(await f.text()), g = E.guessInstrument(f.name);
-      const rec = { id: 'f' + Date.now() + Math.random().toString(36).slice(2, 6), name: f.name.replace(/\.\w+$/, ''), inst: g || 'CUSTOM', data };
-      let kept = true; try { await tx('readwrite', s => s.put(rec)); } catch { kept = false; }
-      files.push(rec); await choose(rec.id, true);
-      note([`Added ${data.n.toLocaleString()} candles from ${f.name}.`, g ? `Market set to ${E.INSTRUMENTS[g].name}.` : 'I could not tell the market from the file name, so please choose it below.', skipped ? `${skipped} unreadable row${skipped > 1 ? 's were' : ' was'} left out.` : '', duplicates ? `${duplicates} repeated row${duplicates > 1 ? 's were' : ' was'} left out.` : '', unsureDates ? 'Dates like 01/02 were read as month first. Check that the range below looks right.' : '', kept ? '' : 'This browser would not store the file, so it will be gone when you close the page.'].filter(Boolean).join(' '), true);
+      const kept = await keep(f.name.replace(/\.\w+$/, ''), g || 'CUSTOM', data);
+      note([`Added ${data.n.toLocaleString()} candles from ${f.name}.`, g ? `Market set to ${E.INSTRUMENTS[g].name}.` : 'I could not tell the market from the file name, so please choose it below.', skipped ? `${skipped} unreadable row${skipped > 1 ? 's were' : ' was'} left out.` : '', duplicates ? `${duplicates} repeated row${duplicates > 1 ? 's were' : ' was'} left out.` : '', unsureDates ? 'Dates like 01/02 were read as month first. Check that the range below looks right.' : '', kept ? '' : NOT_KEPT].filter(Boolean).join(' '), true);
     } catch (e) { note(`${f.name}: ${e.message}`, true); }
   }
   drawData();
@@ -278,7 +311,7 @@ function drawData() {
   $('#data').replaceChildren(h('div', { class: 'panel' }, h('h2', {}, 'Your price files'), drop, files.map(f => h('div', { class: 'item' }, h('div', {}, h('b', {}, f.name), h('p', { class: 's soft' }, f.data ? `${f.data.n.toLocaleString()} candles of ${tfName(f.data.tf)}, ${fmtDay(f.data.t[0])} to ${fmtDay(f.data.t[f.data.n - 1])}` : 'Included so you can try the app. Not real prices.')),
       f.sample ? h('span', { class: 'soft s' }, E.INSTRUMENTS[f.inst].name) : h('select', { 'aria-label': `Market for ${f.name}`, onchange: e => setInst(f, e.target.value) }, opt(Object.entries(E.INSTRUMENTS).map(([k, v]) => [k, v.name]), f.inst)),
       h('div', { class: 'row' }, f === ds ? h('span', { class: 's soft' }, 'In use') : h('button', { class: 'btn q', onclick: () => choose(f.id, true).then(drawData) }, 'Use'), !f.sample && h('button', { class: 'btn q', onclick: () => remove(f) }, 'Delete')))),
-    h('p', { class: 's soft' }, 'Files stay in this browser on this device. Nothing is uploaded, so keep your originals.')),
+    h('p', { class: 's soft' }, 'Files stay in this browser on this device. Nothing is uploaded, so keep your originals.')), feedForm(),
     h('div', { class: 'panel' }, h('h2', {}, 'How trades are worked out'), h('ul', {}, ['Rules are checked when a candle closes, and trades open at the next candle’s open.', 'If a candle reaches both your stop and your target, it counts as the stop.', 'If price jumps past your stop overnight or on news, you get the worse opening price.', 'Spread and slippage are taken off each result as a cost. They don’t move your entry, stop or target on the chart.', 'Overnight swap, margin limits and futures contract rolls are not included.', 'Past results don’t show what will happen next. A strategy tuned until it looks good on one file often fails on another.'].map(s => h('li', {}, s)))));
 }
 const dropReplays = f => { try { Object.keys(localStorage).filter(k => k.startsWith(`backtest:replay:${f.id}:`)).forEach(k => localStorage.removeItem(k)); } catch {} };
