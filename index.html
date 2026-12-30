@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Backtest</title>
+<meta name="description" content="Test forex and futures trading ideas on past prices.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#fff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#1d181f" media="(prefers-color-scheme:dark)">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header id="top">
+  <strong>Backtest</strong>
+  <nav aria-label="Main"><button data-tab="rules">Rules</button><button data-tab="replay">Replay</button><button data-tab="data">Prices</button></nav>
+  <div id="pick"><label class="fld"><span>Prices</span><select id="ds"></select></label><label class="fld"><span>Candle size</span><select id="tf"></select></label></div>
+</header>
+<p id="note" role="status" hidden></p>
+<main id="rules" hidden></main><main id="replay" hidden></main><main id="data" hidden></main>
+<noscript>This app needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body></html>
